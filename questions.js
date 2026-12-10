@@ -1204,3 +1204,389 @@ window.ERP_QUESTIONS = [
     explanation: 'Đây là câu hỏi phỏng vấn Java Core rất kinh điển: Java chỉ có Pass-by-value (truyền bản sao của biến tham chiếu khi làm việc với Object).',
   },
 ];
+
+(function attachDeepDives() {
+  const DEEP_DIVES = {
+    'arch-1': {
+      mechanism: 'Java 21 LTS hỗ trợ Virtual Threads, Record Patterns, Pattern Matching for switch và Sequenced Collections; Spring Boot 3.5.x chạy trên nền Spring Framework 6 / Jakarta EE 10.',
+      inProject: 'Khai báo java { toolchain { languageVersion = JavaLanguageVersion.of(21) } } trong ERP_SYSTEM/build.gradle cùng spring-boot-starter-parent/plugin 3.5.14.',
+      interviewTip: 'Nếu được hỏi "Nâng lên Java 21 có lợi gì thực tế?", hãy nhắc Record DTOs (đang dùng ở dự án) và khả năng bật Virtual Threads cho I/O-bound REST/JDBC.',
+    },
+    'arch-2': {
+      mechanism: 'UUIDv4 hoàn toàn ngẫu nhiên nên mỗi lần INSERT rơi vào một leaf page bất kỳ của B-Tree, gây random disk I/O và page split (phân mảnh index). UUIDv7 đặt 48-bit Unix timestamp ở đầu nên ID mới luôn append vào cuối cây B-Tree.',
+      inProject: 'BaseEntity.java gắn @UuidGenerator custom UuidV7Generator (sử dụng com.fasterxml.uuid:java-uuid-generator:4.3.0).',
+      interviewTip: 'Phân biệt với BIGINT IDENTITY: UUIDv7 không bị đoán ID tuần tự qua URL (/users/1, /users/2), sinh được ở tầng app trước khi INSERT mà vẫn giữ hiệu năng index gần bằng BIGINT.',
+    },
+    'arch-3': {
+      mechanism: 'ddl-auto: validate chỉ đọc metadata từ PostgreSQL khi app khởi động để đối chiếu với @Entity; nếu thiếu cột hoặc sai kiểu sẽ fail-fast ngay lúc boot thay vì âm thầm lỗi runtime.',
+      inProject: 'application.yml đặt hibernate.ddl-auto: validate và flyway.enabled: true với các script V1..V10 trong src/main/resources/db/migration/.',
+      interviewTip: 'Tuyệt đối không dùng ddl-auto: update/create-drop ở production vì không thể rollback, không kiểm soát được tên constraint/index và dễ làm mất dữ liệu.',
+    },
+    'arch-4': {
+      mechanism: 'Mặc định Spring Boot bật OSIV = true, mở EntityManager/JDBC Connection từ đầu Filter đến hết View rendering. Nếu serialization JSON hoặc gọi external API chậm, connection bị giữ chết gây cạn HikariCP pool.',
+      inProject: 'application.yml tắt spring.jpa.open-in-view: false; các Service dùng @Transactional(readOnly = true) hoặc JOIN FETCH để load đủ dữ liệu trước khi map sang DTO.',
+      interviewTip: 'Hệ quả khi tắt OSIV: nếu Controller/Mapper truy cập Lazy relation ngoài transaction sẽ gặp LazyInitializationException — đây là dấu hiệu tốt giúp phát hiện sớm lỗi thiết kế.',
+    },
+    'arch-5': {
+      mechanism: 'Annotation Processor (mapstruct-processor) đọc interface Mapper lúc javac biên dịch và sinh ra class *Impl.java với các lệnh getter/setter thuần, tốc độ ngang code viết tay và type-safe.',
+      inProject: 'build.gradle khai báo annotationProcessor org.mapstruct:mapstruct-processor:1.6.3 (phải đi kèm lombok-mapstruct-binding hoặc đặt đúng thứ tự với Lombok).',
+      interviewTip: 'So với ModelMapper/BeanUtils (dùng Reflection lúc runtime), MapStruct nhanh hơn nhiều lần và báo lỗi compile nếu đổi tên field ở Entity mà quên map.',
+    },
+    'arch-6': {
+      mechanism: 'Khi lặp qua danh sách N parent entities và truy cập 1 quan hệ Lazy trên mỗi parent, Hibernate mặc định bắn N câu SELECT riêng lẻ (N+1 problem). Batch fetch gom tối đa 100 khóa ngoại vào SELECT ... WHERE id IN (?, ?, ...).',
+      inProject: 'application.yml cấu hình spring.jpa.properties.hibernate.default_batch_fetch_size: 100.',
+      interviewTip: 'Batch fetch là lưới an toàn toàn cục, nhưng với các màn hình danh sách quan trọng (ví dụ RefreshToken + User), vẫn nên chủ động dùng JOIN FETCH hoặc @EntityGraph để tối ưu về đúng 1 query.',
+    },
+    'arch-7': {
+      mechanism: 'Spring AOP tạo proxy bọc quanh bean. Khi caller bên ngoài gọi bean.methodA(), proxy chặn được. Nhưng bên trong methodA() gọi this.methodB(), lời gọi đi thẳng trên reference "this" (target object) nên bỏ qua hoàn toàn interceptor của proxy.',
+      inProject: 'Áp dụng cho cả @Transactional, @Retryable (StockServiceImpl), @Cacheable (ProductServiceImpl) và @Auditable (AuditAspect).',
+      interviewTip: 'Cách khắc phục chuẩn: tách methodB() sang một Service/Helper bean riêng (ưu tiên nhất), hoặc tự inject chính bean đó (self-injection) hay dùng TransactionTemplate.',
+    },
+    'arch-8': {
+      mechanism: 'new BigDecimal("10.0").equals(new BigDecimal("10.00")) trả về FALSE vì scale khác nhau (1 vs 2). Trong khi compareTo() chuẩn hóa giá trị số học nên trả về 0.',
+      inProject: 'SalesOrderServiceImpl và PurchaseOrderServiceImpl dùng BigDecimal với setScale(4, RoundingMode.HALF_UP) cho mọi phép tính subtotal, taxAmount, grandTotal.',
+      interviewTip: 'Không bao giờ dùng new BigDecimal(double) (vd new BigDecimal(0.1) ra 0.10000000000000000555...); luôn dùng String hoặc BigDecimal.valueOf(double).',
+    },
+    'arch-9': {
+      mechanism: 'PostgreSQL hỗ trợ mệnh đề WHERE trong CREATE INDEX. Chỉ những dòng thỏa mãn điều kiện mới được đưa vào B-Tree, giúp index nhỏ hơn rất nhiều, ít tốn RAM cache (shared_buffers) và cập nhật nhanh hơn.',
+      inProject: 'V1__create_auth_tables.sql định nghĩa CREATE INDEX idx_refresh_tokens_active ON refresh_tokens(user_id, revoked) WHERE revoked = FALSE.',
+      interviewTip: 'Lưu ý: Query chỉ tận dụng được Partial Index khi mệnh đề WHERE của câu SELECT có chứa điều kiện khớp (ví dụ AND rt.revoked = false).',
+    },
+    'arch-10': {
+      mechanism: 'Spring TransactionInterceptor chỉ gọi rollbackOn() mặc định trả true cho RuntimeException và Error. Nếu method ném Checked Exception (như IOException, SQLException) mà không khai báo rollbackFor, transaction vẫn COMMIT!',
+      inProject: 'Các service trong ERP_SYSTEM ném RuntimeException/custom unchecked exceptions (ResourceNotFoundException, DuplicateResourceException, InsufficientStockException) để đảm bảo rollback tự động.',
+      interviewTip: 'Bẫy hay gặp: tự try-catch RuntimeException bên trong method @Transactional rồi nuốt mất hoặc không ném lại -> transaction vẫn commit dù logic bên trong đã lỗi một nửa!',
+    },
+    'sec-1': {
+      mechanism: 'JWT thuần (stateless) không thể thu hồi ngay lập tức trước khi hết hạn exp. Gắn sid (session ID) trỏ tới bảng refresh_tokens biến Access Token thành kiểm tra trạng thái nhẹ (revoke ngay khi logout/đổi mật khẩu/phát hiện token reuse).',
+      inProject: 'JwtAuthenticationFilter.java trích xuất sid, gọi refreshTokenRepository.findByIdWithUser(sessionId) và kiểm tra !revoked && expiresAt.isAfter(now) && username khớp.',
+      interviewTip: 'Nếu interviewer hỏi "Làm vậy có mất tính stateless và chậm DB không?", hãy trả lời: có đánh đổi 1 lookup theo PK (UUID) cực nhanh (có thể cache Redis thêm nếu tải cực lớn) để đổi lấy khả năng thu hồi phiên tức thì — bắt buộc với hệ thống ERP tài chính.',
+    },
+    'sec-2': {
+      mechanism: 'RoleHierarchyImpl cho phép Spring Security tự động mở rộng GrantedAuthorities trong lúc đánh giá biểu thức SpEL (@PreAuthorize), nên endpoint ghi hasRole(\'ADMIN\') vẫn chấp nhận user có ROLE_SUPER_ADMIN.',
+      inProject: 'SecurityConfig.java khai báo @Bean RoleHierarchy và static @Bean MethodSecurityExpressionHandler(RoleHierarchy).',
+      interviewTip: 'Lưu ý: RoleHierarchy mở rộng quyền ở tầng @PreAuthorize, nhưng các logic nghiệp vụ đặc thù (như chặn ADMIN thấy SUPER_ADMIN) vẫn phải kiểm tra trực tiếp role gốc qua SuperAdminGuard.',
+    },
+    'sec-3': {
+      mechanism: 'Defense-in-depth (Bảo mật nhiều lớp): không bao giờ trả dữ liệu nhạy cảm về Client rồi mới ẩn bằng JS/CSS vì attacker có thể dùng Postman/DevTools đọc JSON thô hoặc đoán UUID.',
+      inProject: 'RoleRepository.findAllExcludingSuperAdmin(), UserRepository.findAllExcludingSuperAdmin() lọc ngay từ SQL; SuperAdminGuard ném AccessDeniedException (HTTP 403) ở Service layer.',
+      interviewTip: 'Phân biệt rõ 401 (chưa xác thực / token hỏng) và 403 (đã xác thực nhưng không đủ quyền).',
+    },
+    'sec-4': {
+      mechanism: 'Ngăn chặn tình huống Lockout toàn hệ thống (không còn tài khoản tối cao nào để quản trị/cấp quyền lại) do thao tác nhầm hoặc tự hạ quyền.',
+      inProject: 'UserRepository.countSuperAdminUsers() đếm số user mang role SUPER_ADMIN; UserServiceImpl.deleteUser() và removeRoles() gọi superAdminGuard.assertLastSuperAdminProtection(count).',
+      interviewTip: 'Ngoài kiểm tra count <= 1, trong môi trường concurrent cao có thể khóa bi quan hoặc dùng advisory lock nếu nhiều SUPER_ADMIN cùng xóa nhau một lúc.',
+    },
+    'sec-5': {
+      mechanism: 'Thuật toán Token Bucket (Bucket4j): mỗi client IP có một xô chứa tối đa N token, được nạp lại theo tốc độ cố định. Hết token thì từ chối ngay ở Filter layer trước khi chạm tới DB hay BCrypt (vốn rất tốn CPU).',
+      inProject: 'SecurityConfig.java đặt RateLimitFilter trước UsernamePasswordAuthenticationFilter; bảo vệ các endpoint auth (/login, /register, /refresh-token) và trả HTTP 429 kèm X-RateLimit-*.',
+      interviewTip: 'BCrypt cố tình chậm để chống brute-force; nếu không chặn bằng RateLimitFilter trước khi vào AuthenticationManager, attacker có thể làm cạn CPU server chỉ bằng request login sai.',
+    },
+    'sec-6': {
+      mechanism: 'Parameterized query (:keyword) đã chặn SQL Injection kinh điển (không phá được dấu nháy đơn), nhưng % và _ vẫn giữ nguyên ý nghĩa wildcard trong LIKE. Escaping biến chúng thành ký tự thường; Sort allowlist chặn lộ schema/sort theo cột nhạy cảm.',
+      inProject: 'QueryUtils.java cung cấp escapeLikeKeyword() (dùng ESCAPE \'!\') và sanitizePageable(); GlobalExceptionHandler bắt PropertyReferenceException trả 400.',
+      interviewTip: 'Vì sao chọn \'!\' thay vì \'\\\' làm ESCAPE char? Vì \'\\\' dễ bị xung đột giữa Java string escape, JPQL parser và cấu hình standard_conforming_strings của PostgreSQL.',
+    },
+    'sec-7': {
+      mechanism: 'Header X-Forwarded-For có dạng "clientIp, proxy1, proxy2". IP đầu tiên là IP gốc của client (khi đi qua reverse proxy đáng tin cậy).',
+      inProject: 'RateLimitFilter.extractClientIp(request) kiểm tra xForwardedFor != null && !xForwardedFor.isBlank() rồi split(",")[0].trim().',
+      interviewTip: 'Cảnh báo bảo mật: Nếu server mở trực tiếp ra Internet không qua trusted proxy, client có thể giả mạo header X-Forwarded-For để qua mặt rate limit. Production chỉ nên tin header này khi đứng sau Reverse Proxy/Cloudflare cấu hình chuẩn.',
+    },
+    'sec-8': {
+      mechanism: 'Hardcode password trong source code sẽ nằm vĩnh viễn trong Git history. Tự động nâng quyền cho tài khoản ADMIN sẵn có vi phạm nguyên tắc Least Privilege.',
+      inProject: 'V10__add_super_admin_role.sql dùng WHERE NOT EXISTS để seed role idempotent; DataInitializer.java seed permissions mà không tạo user mặc định.',
+      interviewTip: 'Khi phỏng vấn hỏi "Vậy tạo tài khoản SUPER_ADMIN đầu tiên thế nào?", trả lời: qua migration/CLI bảo mật hoặc biến môi trường một lần (bootstrap secret) lúc triển khai lần đầu, sau đó đổi mật khẩu ngay.',
+    },
+    'sec-9': {
+      mechanism: 'Spring Security dùng tiền tố mặc định "ROLE_" để phân biệt Role và Permission/Authority trong cùng một tập GrantedAuthority.',
+      inProject: 'UserDetailsServiceImpl.java tạo SimpleGrantedAuthority("ROLE_" + role.getName()) và SimpleGrantedAuthority(permission.getName()).',
+      interviewTip: 'Nếu quên tiền tố "ROLE_", annotation @PreAuthorize("hasRole(\'ADMIN\')") sẽ luôn trả về false dù DB đã gán role ADMIN!',
+    },
+    'sec-10': {
+      mechanism: 'Theo chuẩn Fetch/XHR của trình duyệt, các response cross-origin chỉ lộ 7 CORS-safelisted response headers. Mọi custom header muốn JS đọc được qua response.headers đều phải khai báo Access-Control-Expose-Headers.',
+      inProject: 'SecurityConfig.corsConfigurationSource() gọi configuration.setExposedHeaders(List.of("Authorization", "X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After")).',
+      interviewTip: 'Nhớ phân biệt: AllowedHeaders (client gửi lên) vs ExposedHeaders (client đọc được từ response).',
+    },
+    'inv-1': {
+      mechanism: 'Optimistic Lock thêm cột @Version (integer). Khi UPDATE, Hibernate chạy WHERE id = ? AND version = ?. Nếu thread khác vừa commit trước, version đã tăng -> 0 row updated -> ném OptimisticLockingFailureException -> @Retryable đọc lại dữ liệu mới và thử lại.',
+      inProject: 'StockServiceImpl.processTransaction() gắn @Retryable(retryFor = OptimisticLockingFailureException.class, maxAttempts = 3, backoff = @Backoff(delay = 100, multiplier = 2)).',
+      interviewTip: 'Lưu ý vị trí annotation: @Retryable phải bọc bên ngoài @Transactional (cùng method hoặc caller ngoài) để mỗi lần retry mở một transaction mới và đọc lại version mới nhất từ DB!',
+    },
+    'inv-2': {
+      mechanism: 'Kiểm tra điều kiện tồn kho khả dụng ở tầng Service bên trong transaction có version lock đảm bảo invariant (tồn kho >= 0) không bao giờ bị phá vỡ.',
+      inProject: 'StockServiceImpl.java ném RuntimeException kèm thông báo chi tiết sản phẩm, kho, tồn hiện tại và số lượng cần xuất.',
+      interviewTip: 'Để tăng thêm lớp bảo vệ ở DB, có thể kết hợp thêm CHECK (quantity >= 0) trên bảng product_stocks trong PostgreSQL.',
+    },
+    'inv-3': {
+      mechanism: 'Điều chuyển kho thực chất là 2 bút toán đối ứng (xuất kho nguồn, nhập kho đích) phải cùng thành công hoặc cùng hủy (All-or-Nothing) trong một @Transactional.',
+      inProject: 'StockServiceImpl.transferStock() tạo 2 bản ghi StockTransaction (EXPORT và IMPORT) gắn chung mã [TRF-...] trong note để Frontend (InventoryManagementPage) ghép cặp hiển thị lịch sử.',
+      interviewTip: 'Nếu không gom vào 1 transaction, lỡ xuất kho nguồn xong mà nhập kho đích lỗi thì hàng hóa sẽ "bốc hơi" khỏi hệ thống.',
+    },
+    'inv-4': {
+      mechanism: 'Dữ liệu lớn luôn phân trang ở Backend (page/size). Lọc trên mảng đã tải ở RAM trình duyệt chỉ tìm thấy trên trang hiện tại (ví dụ 200 dòng đầu), bỏ sót phần còn lại trong DB.',
+      inProject: 'InventoryManagementPage.jsx giữ nguyên dropdown nhưng bổ sung gọi productApi.searchProducts() (/api/v1/products/search) truy vấn PostgreSQL bằng LIKE ESCAPE \'!\'.',
+      interviewTip: 'Khi gọi API search theo từng ký tự người dùng gõ, nên kết hợp React Query key theo keyword (hoặc debounce) để tránh race condition hiển thị kết quả cũ đè kết quả mới.',
+    },
+    'inv-5': {
+      mechanism: 'Optimistic Lock không giữ lock ở DB -> phù hợp đọc nhiều ghi ít; Pessimistic Lock (SELECT ... FOR UPDATE) giữ row-level exclusive lock đến hết transaction -> tránh lãng phí công sức retry khi xung đột xảy ra liên tục.',
+      inProject: 'ProductStock dùng @Version + @Retryable; PurchaseOrderRepository và GoodsReceiptRepository dùng @Lock(LockModeType.PESSIMISTIC_WRITE) với findByIdForUpdate().',
+      interviewTip: 'Dùng Pessimistic Lock phải giữ transaction thật ngắn gọn (không gọi API mạng bên trong transaction) để tránh giữ lock gây nghẽn toàn bộ request khác.',
+    },
+    'inv-6': {
+      mechanism: 'ApplicationEventPublisher cho phép giao tiếp lỏng lẻo (decoupling) giữa module Inventory và Notification theo mô hình Event-Driven nội bộ.',
+      inProject: 'StockServiceImpl kiểm tra stock.getQuantity() <= stock.getMinQuantity() (khi minQuantity > 0) và publish LowStockDetectedEvent.',
+      interviewTip: 'Nhớ kết hợp @TransactionalEventListener(phase = AFTER_COMMIT) ở phía listener để không gửi thông báo nếu giao dịch kho bị rollback.',
+    },
+    'inv-7': {
+      mechanism: 'Validate trạng thái nghiệp vụ (fail-fast) ngay đầu transaction trước khi thực hiện các thao tác ghi kho.',
+      inProject: 'StockServiceImpl.java kiểm tra !product.getActive() và !warehouse.getActive().',
+      interviewTip: 'Tương tự như SalesOrder kiểm tra CustomerStatus.ACTIVE và PurchaseOrder kiểm tra SupplierStatus.ACTIVE.',
+    },
+    'inv-8': {
+      mechanism: 'Deadlock xảy ra theo chu trình chờ (Circular Wait): Tx1 giữ Lock(A) chờ Lock(B), Tx2 giữ Lock(B) chờ Lock(A). Nếu luôn khóa theo thứ tự ID tăng dần (min(A,B) trước, max(A,B) sau) thì chu trình chờ không thể hình thành.',
+      inProject: 'Trong StockServiceImpl, dùng Optimistic Lock (@Version) + @Retryable cũng loại bỏ deadlock DB vì không giữ pessimistic row lock chéo nhau.',
+      interviewTip: 'PostgreSQL có deadlock_timeout (mặc định 1s) để phát hiện và kill 1 transaction, nhưng thiết kế tránh deadlock ngay từ code luôn tốt hơn nhiều.',
+    },
+    'ord-1': {
+      mechanism: 'SELECT MAX(...) + 1 bị race condition (2 request đọc cùng 1 số MAX và sinh trùng mã). PostgreSQL Sequence (nextval) hoạt động độc lập ngoài transaction rollback, cấp số duy nhất với độ phức tạp O(1).',
+      inProject: 'SequenceRepository.java gọi nextval(\'seq_po_number\'), nextval(\'seq_gr_number\'), nextval(\'seq_so_number\'), nextval(\'seq_delivery_number\').',
+      interviewTip: 'Nhược điểm nhỏ của Sequence là có thể bị nhảy số (gap) nếu transaction tạo đơn bị rollback — nhưng với mã chứng từ (SO/PO), tính duy nhất và hiệu năng quan trọng hơn việc liên tục tuyệt đối.',
+    },
+    'ord-2': {
+      mechanism: 'State Machine tường minh bằng Map<Status, Set<Status>> giúp kiểm soát chặt chẽ vòng đời chứng từ, không phụ thuộc vào thứ tự nút bấm trên UI.',
+      inProject: 'SalesOrderServiceImpl.java (và PurchaseOrderServiceImpl) định nghĩa static VALID_TRANSITIONS EnumMap và hàm validateTransition(from, to).',
+      interviewTip: 'Kết hợp State Machine với @PreAuthorize theo từng hành động (vd: SALES_CREATE vs SALES_APPROVE) đảm bảo tách bạch nhiệm vụ (Segregation of Duties).',
+    },
+    'ord-3': {
+      mechanism: 'Frontend chỉ tính tổng tiền để hiển thị preview cho người dùng. Backend là Single Source of Truth, luôn lấy đơn giá/thuế/phí hợp lệ tính lại bằng BigDecimal rồi mới lưu DB.',
+      inProject: 'SalesOrderServiceImpl.recalculateTotals() tính subtotal, taxAmount, grandTotal với setScale(4, RoundingMode.HALF_UP).',
+      interviewTip: 'Tuyệt đối không tin các trường tiền tổng (subtotal, grandTotal) gửi từ client vì attacker có thể sửa JSON thành 0đ bằng Burp Suite/DevTools.',
+    },
+    'ord-4': {
+      mechanism: 'Khách hàng hoặc nhà cung cấp đã ngừng hợp tác (INACTIVE) không được phát sinh đơn hàng mới nhưng vẫn giữ lại lịch sử đơn cũ để đối soát.',
+      inProject: 'SalesOrderServiceImpl.create() kiểm tra customer.getStatus() != CustomerStatus.ACTIVE và ném IllegalStateException.',
+      interviewTip: 'Đây là ví dụ điển hình của Business Invariant Validation ở Service Layer (khác với Syntax Validation @Valid ở DTO).',
+    },
+    'ord-5': {
+      mechanism: 'Một PO có thể nhập kho làm nhiều đợt (Partial Goods Receipt). Hệ thống phải tổng hợp số lượng đã nhận từ các phiếu trước đó để đảm bảo tổng nhận <= số lượng đặt.',
+      inProject: 'GoodsReceiptItemRepository.sumActiveClaimedQuantity() cộng (quantityAccepted + quantityRejected) của các phiếu chưa bị CANCELLED hoặc QC_FAILED.',
+      interviewTip: 'Vì sao phải tính cả quantityRejected? Hoặc loại trừ QC_FAILED? Tùy nghiệp vụ QC: phiếu QC_FAILED toàn bộ bị loại để có thể lập phiếu nhận lại hàng thay thế.',
+    },
+    'ord-6': {
+      mechanism: 'Tương tự nhập kho, xuất kho giao hàng từng phần (Partial Delivery) cần biết tổng số lượng đang được giữ/đã giao trên các phiếu Delivery hợp lệ.',
+      inProject: 'DeliveryItemRepository.sumActiveClaimedQuantity() lọc isDeleted = false AND delivery.status <> \'CANCELLED\'.',
+      interviewTip: 'Nếu không lọc bỏ CANCELLED, khi nhân viên hủy nhầm 1 phiếu giao hàng sẽ bị khóa luôn hạn mức không tạo lại được phiếu mới.',
+    },
+    'ord-7': {
+      mechanism: 'Kiểm tra Referential Business Integrity trước khi soft delete để không có đơn hàng đang mở (PENDING/APPROVED/CONFIRMED) bị mồ côi đối tác.',
+      inProject: 'SupplierRepository.existsActiveBySupplierId() và CustomerRepository.existsActiveByCustomerId() kiểm tra các trạng thái chưa kết thúc.',
+      interviewTip: 'Khác với DB Foreign Key (chỉ bảo vệ khi DELETE cứng), khi dùng Soft Delete ta phải tự kiểm tra ràng buộc này ở tầng Service/Repository.',
+    },
+    'ord-8': {
+      mechanism: 'Soft Delete giữ toàn vẹn dữ liệu lịch sử cho báo cáo doanh thu, tồn kho, hóa đơn cũ và Audit Log.',
+      inProject: 'Các bảng purchase_orders, sales_orders, suppliers, customers đều có cột is_deleted và mọi query đều lọc AndIsDeletedFalse.',
+      interviewTip: 'Lưu ý khi đánh Unique Index cho mã (po_number, supplier_code) trên bảng có Soft Delete: nếu cho phép tạo lại mã cũ sau khi xóa mềm, nên dùng Partial Unique Index WHERE is_deleted = FALSE.',
+    },
+    'inf-1': {
+      mechanism: 'CacheErrorHandler bắt các exception kết nối/serialization từ Redis (RedisConnectionFailureException) và chỉ log warn thay vì ném ra ngoài, để Spring tiếp tục thực thi thân hàm gọi xuống PostgreSQL.',
+      inProject: 'CacheErrorConfig.java kết hợp cùng RedisConfig.java.',
+      interviewTip: 'Đây là mẫu thiết kế Resilience (Graceful Degradation): hệ thống có thể chậm hơn chút khi Redis chết nhưng KHÔNG BAO GIỜ bị downtime toàn phần.',
+    },
+    'inf-2': {
+      mechanism: 'Hibernate giữ mảng loadedState[] (trạng thái ban đầu lúc SELECT từ DB) trong PersistenceContext (EntityEntry). AuditAspect lấy mảng này làm oldValue, không cần tốn thêm 1 câu SELECT trước khi sửa.',
+      inProject: 'AuditAspect.java sử dụng @Around("@annotation(auditable)"), loại bỏ SENSITIVE_FIELDS (password, passwordHash, refreshToken, otpSecret) và lưu JSONB vào audit_logs.',
+      interviewTip: 'Lưu ý: Nếu dùng bulk JPQL UPDATE (@Modifying @Query), Hibernate bỏ qua PersistenceContext nên AuditAspect/JPA callbacks sẽ không tự kích hoạt — phải ghi audit log thủ công qua auditLogService.logSystemEvent().',
+    },
+    'inf-3': {
+      mechanism: 'Nếu gửi notification/email ngay trong transaction chính (hoặc dùng @EventListener thường), khi DB rollback ở cuối hàm, người dùng vẫn nhận được thông báo giả về một giao dịch không tồn tại.',
+      inProject: 'Các EventListener dùng @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT).',
+      interviewTip: 'Bẫy quan trọng: trong hàm AFTER_COMMIT, transaction cũ đã đóng! Nếu listener cần ghi DB (như lưu Notification), phải mở transaction mới bằng @Transactional(propagation = Propagation.REQUIRES_NEW).',
+    },
+    'inf-4': {
+      mechanism: 'Single-flight Token Refresh pattern: khi nhiều API trả 401 đồng thời, chỉ 1 request giữ khóa isRefreshing đi gọi /auth/refresh-token; các request khác push callback (resolve, reject) vào failedQueue để đợi token mới.',
+      inProject: 'ERP_SYSTEM_FRONTEND/src/api/axiosClient.js triển khai isRefreshing, failedQueue và processQueue(error, token).',
+      interviewTip: 'Nếu không có hàng đợi này, Refresh Token Rotation ở Backend sẽ phát hiện 2 request dùng cùng 1 Refresh Token cũ -> coi là bị đánh cắp -> thu hồi toàn bộ phiên và đá user ra trang login!',
+    },
+    'inf-5': {
+      mechanism: 'Cache-Aside (Lazy Loading): đọc -> kiểm tra cache -> miss thì đọc DB rồi nạp cache; ghi -> cập nhật DB rồi xóa cache (@CacheEvict) để lần đọc sau tự nạp lại dữ liệu chuẩn.',
+      inProject: 'ProductServiceImpl, SupplierServiceImpl, CustomerServiceImpl, WarehouseServiceImpl, CategoryServiceImpl, UnitServiceImpl đều dùng @Cacheable và @CacheEvict.',
+      interviewTip: 'Vì sao chọn @CacheEvict (xóa cache) thay vì @CachePut (ghi đè cache)? Vì với các API trả về Page<?> có nhiều tổ hợp page/size/sort, xóa allEntries = true đơn giản và tránh lệch dữ liệu phân trang.',
+    },
+    'inf-6': {
+      mechanism: 'Nếu serialize toàn bộ Collection (ví dụ Role -> Set<User> -> Set<Role>...), Jackson sẽ gây vòng lặp vô tận (StackOverflowError) hoặc trigger hàng loạt Lazy query ngoài ý muốn.',
+      inProject: 'AuditAspect.buildSanitizedMap() bỏ qua Collection<?> và chỉ lưu ID của quan hệ ManyToOne/OneToOne qua extractIdFromEntity().',
+      interviewTip: 'Đây là lý do Audit Log chỉ nên lưu snapshot phẳng (flat) các thuộc tính của chính entity đó và khóa ngoại liên kết.',
+    },
+    'inf-7': {
+      mechanism: 'Instance axiosClient có gắn Response Interceptor bắt 401. Nếu chính request /auth/refresh-token cũng đi qua axiosClient và bị 401 (RT hết hạn), interceptor sẽ lặp vô hạn.',
+      inProject: 'axiosClient.js dùng raw axios.post(ABSOLUTE_REFRESH_URL, ...) và kiểm tra !isAuthEndpoint trước khi retry 401.',
+      interviewTip: 'Ngoài ra, cần dùng ABSOLUTE_REFRESH_URL để hoạt động đúng cả khi deploy tách domain Frontend (Vercel) và Backend (Render) mà không qua Vite dev proxy.',
+    },
+    'inf-8': {
+      mechanism: 'Multi-stage Docker build tách môi trường build (JDK + Gradle + cache thư viện, nặng ~800MB) khỏi môi trường runtime (chỉ JRE + file .jar, ~250MB).',
+      inProject: 'ERP_SYSTEM/Dockerfile.',
+      interviewTip: 'Image nhỏ giúp CI/CD pull/push nhanh hơn trên cloud (Render/ECS/K8s) và giảm thiểu các công cụ nguy hiểm (như compiler, curl, shell thừa) trong container production.',
+    },
+    'inf-9': {
+      mechanism: 'Zustand store lưu roles/user từ AuthResponse; usePermission() tính toán quyền hiển thị UI (menu, nút bấm) và PermissionRoute chặn truy cập URL trái phép (redirect /403).',
+      inProject: 'useAuthStore.js, usePermission.js, PermissionRoute.jsx, MainLayout.jsx.',
+      interviewTip: 'Luôn nhấn mạnh khi phỏng vấn: Frontend check chỉ để làm UX mượt mà; Backend (@PreAuthorize + Service Guard) mới là chốt chặn bảo mật thật sự.',
+    },
+    'inf-10': {
+      mechanism: 'Với Hibernate proxy hoặc entity mới persist/detach, persistenceContext.getEntry(entity) có thể trả null. Gọi thẳng entry.getPersister() sẽ ném NullPointerException.',
+      inProject: 'AuditAspect.java kiểm tra if (entry == null) -> gọi fallback captureStateUsingPersister(session, entity) lấy persister từ SessionFactory.',
+      interviewTip: 'Bọc try-catch ở saveAuditLog() cũng là nguyên tắc thiết kế tốt: lỗi hạ tầng audit không được làm fail giao dịch kinh doanh của khách hàng (trừ các hệ thống ngân hàng yêu cầu strict compliance).',
+    },
+    'trb-1': {
+      mechanism: 'Trong Spring Security, nếu chưa cấu hình RoleHierarchy, hasRole(\'ADMIN\') chỉ khớp chính xác chuỗi authority "ROLE_ADMIN" chứ không tự suy ra từ "ROLE_SUPER_ADMIN".',
+      inProject: 'Đã khắc phục triệt để ở 2 tầng: thêm Bean RoleHierarchyImpl trong SecurityConfig.java VÀ bổ sung or hasRole(\'SUPER_ADMIN\') trên AuditLogController, PermissionController, NotificationController.',
+      interviewTip: 'Khi gặp 403 trên production, bước 1 luôn kiểm tra SecurityContext authorities của user hiện tại vs @PreAuthorize trên Controller.',
+    },
+    'trb-2': {
+      mechanism: 'Optimistic Lock rất tốt cho xung đột thấp/vừa, nhưng khi hàng trăm luồng cùng đánh vào 1 row (hot SKU), xác suất đụng version tăng vọt khiến @Retryable hết 3 lần vẫn fail -> trả 409 Conflict.',
+      inProject: 'StockServiceImpl.java dùng @Retryable(maxAttempts = 3) và GlobalExceptionHandler trả 409 Conflict.',
+      interviewTip: 'Cách nâng cấp cho Hot SKU: dùng Atomic Conditional Update ngay ở SQL (UPDATE product_stocks SET quantity = quantity - :qty WHERE product_id = :pid AND warehouse_id = :wid AND quantity >= :qty), hoặc Pessimistic Lock, hoặc Redis Lua script/Message Queue tuần tự hóa.',
+    },
+    'trb-3': {
+      mechanism: 'Stateful JWT kiểm tra 3 thứ: chữ ký/hạn Access Token, sự tồn tại & chưa revoked của sid trong refresh_tokens, và quy trình Refresh Token Rotation trên axiosClient.',
+      inProject: 'JwtAuthenticationFilter.java log chi tiết lý do fail (revoked, expired, thiếu claim sid) và axiosClient.js xử lý rotation.',
+      interviewTip: 'Nếu nhiều user cùng bị 401 sau khi vừa restart server: kiểm tra xem JWT secret key có bị sinh ngẫu nhiên mỗi lần khởi động thay vì đọc từ biến môi trường cố định không!',
+    },
+    'trb-4': {
+      mechanism: 'Tại cửa hàng/văn phòng, hàng chục nhân viên đi ra Internet qua cùng 1 IP public (NAT). Bucket4j theo IP đơn thuần sẽ gộp chung hạn mức 5 req/phút cho cả cửa hàng.',
+      inProject: 'RateLimitFilter.java hiện đang dùng IP làm key trong ConcurrentHashMap.',
+      interviewTip: 'Giải pháp: với endpoint /login, dùng composite key (clientIp + ":" + username) hoặc cấu hình whitelist IP tĩnh của văn phòng/POS cửa hàng.',
+    },
+    'trb-5': {
+      mechanism: 'Khi Redis down, CacheErrorConfig nuốt lỗi Redis để app không crash, khiến 100% traffic đọc dồn thẳng xuống PostgreSQL. Nếu query chưa tối ưu index hoặc bị N+1, DB CPU sẽ tăng vọt làm API chậm.',
+      inProject: 'CacheErrorConfig.java + Actuator (/actuator/health) + Hibernate statistics/slow query log.',
+      interviewTip: 'Bài học vận hành: Graceful Fallback phải đi kèm Alerting (cảnh báo khi CacheErrorHandler kích hoạt) để DevOps biết Redis đang chết mà xử lý, tránh để âm thầm quá tải DB.',
+    },
+    'trb-6': {
+      mechanism: 'Flyway lưu SHA-256 checksum của từng file V*.sql trong bảng flyway_schema_history. Nếu ai đó sửa lại file V đã chạy, lần boot sau Flyway sẽ từ chối khởi động để bảo vệ toàn vẹn DB.',
+      inProject: 'flyway.enabled: true + hibernate.ddl-auto: validate.',
+      interviewTip: 'Quy trình chuẩn: chỉ tạo file migration mới (vd V11__fix_column.sql). Không bao giờ sửa file migration cũ đã lên Git/production.',
+    },
+    'trb-7': {
+      mechanism: 'TanStack Query (React Query) cache response theo queryKey. Mutation thành công chỉ cập nhật trên server; UI chỉ cập nhật khi invalidate đúng queryKey hoặc cập nhật optimistic cache.',
+      inProject: 'InventoryManagementPage.jsx gọi invalidateStock() ([\'stock\'], [\'stock-history\'], [\'stock-history-wh\']) và refetchCurrentView() trong onSuccess của transferMutation.',
+      interviewTip: 'Cũng cần kiểm tra ở Backend xem dữ liệu trả về có bị @Cacheable cũ chưa được @CacheEvict xóa hay không.',
+    },
+    'trb-8': {
+      mechanism: 'ConcurrentHashMap nằm trong Heap riêng của mỗi JVM container. Khi chạy 3 container, mỗi container có 1 bộ đếm riêng -> tổng hạn mức bị nhân theo số replica.',
+      inProject: 'RateLimitFilter.java hiện dùng in-memory ConcurrentHashMap (phù hợp single instance).',
+      interviewTip: 'Hướng nâng cấp khi scale ngang: dùng bucket4j-redis (ProxyManager lưu trạng thái bucket tập trung trên Redis) và ShedLock cho các cron job @Scheduled.',
+    },
+    'trb-9': {
+      mechanism: 'Spring Data Pageable tự parse query param ?sort=...&size=.... Nếu không chặn, attacker có thể sort theo cột password (suy đoán dữ liệu qua timing/order), truyền field sai gây exception, hoặc truyền size=1000000 gây OOM.',
+      inProject: 'application.yml đặt max-page-size: 100; QueryUtils.sanitizePageable() lọc sort theo allowlist; GlobalExceptionHandler bắt PropertyReferenceException trả 400.',
+      interviewTip: 'Đây là điểm cộng rất lớn khi phỏng vấn Security/Performance vì ít ứng viên chú ý đến lỗ hổng Pageable Sort/Size Abuse của Spring Data.',
+    },
+    'scn-1': {
+      mechanism: 'Hệ thống ERP chuẩn hoạt động theo nguyên tắc sổ cái (Ledger-based Inventory): số dư ProductStock phải luôn khớp tổng đại số các StockTransaction.',
+      inProject: 'Truy vết qua StockTransaction (IMPORT/EXPORT/TRF) + GoodsReceipt/Delivery + AuditLog (/api/v1/audit-logs) để tìm nguyên nhân gốc (nhập thiếu, xuất nhầm kho, hàng hư hỏng).',
+      interviewTip: 'Tuyệt đối không sửa DB bằng tay; tạo giao dịch điều chỉnh kiểm kê kèm ghi chú rõ ràng để giữ Audit Trail minh bạch.',
+    },
+    'scn-2': {
+      mechanism: 'Khoanh vùng sự cố theo tầng kiến trúc (Network/Filter -> Auth/RBAC -> Validation -> Business Rule -> Database) giúp rút ngắn thời gian MTTR xuống vài phút.',
+      inProject: '401 -> JwtAuthenticationFilter/refresh_tokens; 403 -> @PreAuthorize(\'SALES_CREATE\'); 429 -> RateLimitFilter; 400 -> DTO @Valid / CustomerStatus.ACTIVE; 500 -> SequenceRepository/DB.',
+      interviewTip: 'Khi trả lời phỏng vấn, luôn nêu kèm cách bạn đọc HTTP status code + Network tab + Server log để chẩn đoán có hệ thống.',
+    },
+    'scn-3': {
+      mechanism: 'Áp dụng Principle of Least Privilege (Quyền tối thiểu) và Separation of Duties (Tách biệt người lập phiếu và người duyệt phiếu).',
+      inProject: 'Tạo Role STORE_STAFF qua RoleController với bộ quyền tối thiểu (PRODUCT_VIEW, STOCK_VIEW, CUSTOMER_VIEW/CREATE, SALES_CREATE/VIEW) và gán cho nhân viên qua UserController.',
+      interviewTip: 'Nhấn mạnh việc kiểm soát quyền ở cả Backend (@PreAuthorize) lẫn Frontend (PermissionRoute, usePermission).',
+    },
+    'scn-4': {
+      mechanism: 'Trong bài toán giá/khuyến mãi, mọi phép tính tiền phải chạy ở Backend để chống sửa giá từ Client, sử dụng BigDecimal và làm tròn nhất quán.',
+      inProject: 'Hiện tại SalesOrder mới có trường discountAmount và taxPercentage trong SalesOrderServiceImpl.recalculateTotals(); chưa có Promotion Engine tự động.',
+      interviewTip: 'Nêu rõ sự trung thực về hiện trạng dự án trước, sau đó phân tích 4 điểm cần kiểm tra nếu mở rộng Promotion Engine (thời gian hiệu lực, quota concurrency, điều kiện áp dụng, stacking rules).',
+    },
+    'scn-5': {
+      mechanism: 'Mở rộng từ 1 lên 100 cửa hàng đòi hỏi Data Isolation (cách ly dữ liệu theo store/warehouse), chịu tải ghi đồng thời (Sequence + Optimistic/Pessimistic Lock), Cache hiệu quả và triển khai giảm thiểu rủi ro (Pilot rollout).',
+      inProject: 'Kết hợp nền tảng sẵn có: Flyway + ddl-auto: validate, PostgreSQL SequenceRepository, @Retryable Optimistic Lock, Redis Cache-Aside, AuditLog và Actuator.',
+      interviewTip: 'Trình bày theo 5 bước mạch lạc (Data Model & Isolation -> Concurrency & Cache -> Testing/Testcontainers -> Pilot Rollout -> Monitoring/Audit) sẽ ghi điểm rất cao ở vị trí Mid/Senior.',
+    },
+    'java-1': {
+      mechanism: 'Nếu 2 object equals() mà khác hashCode(), HashMap sẽ tính ra 2 bucket index khác nhau -> map.get(keyMoi) trả về null dù key có giá trị logic giống hệt.',
+      inProject: 'Các Java Record DTO và Lombok @EqualsAndHashCode tự động sinh cả equals() và hashCode() đồng bộ.',
+      interviewTip: 'Cẩn thận khi dùng @Data/@EqualsAndHashCode của Lombok trên JPA @Entity có quan hệ 2 chiều (dễ gây StackOverflowError hoặc sai hashCode khi ID thay đổi từ null sang UUID sau khi persist).',
+    },
+    'java-2': {
+      mechanism: 'Nếu nhiều key có cùng hashCode() % capacity, danh sách liên kết trong bucket dài ra thành O(n). Khi đạt ngưỡng 8 phần tử (và table >= 64, tránh trường hợp bảng còn quá nhỏ chỉ cần resize), Java 8 chuyển thành cây đỏ-đen O(log n).',
+      inProject: 'HashMap và LinkedHashMap được dùng rộng rãi trong DTO mapping, AuditAspect (LinkedHashMap giữ thứ tự field) và cấu hình.',
+      interviewTip: 'Khi số phần tử trong bucket giảm xuống <= UNTREEIFY_THRESHOLD (6) lúc resize/remove, cây đỏ-đen lại chuyển về LinkedList để tiết kiệm bộ nhớ.',
+    },
+    'java-3': {
+      mechanism: 'String Pool nằm trong Heap. Nếu String cho phép sửa nội dung (mutable), khi 1 biến đổi chuỗi thì tất cả các biến khác đang dùng chung literal đó sẽ bị đổi theo, đồng thời phá hỏng bảo mật (kiểm tra đường dẫn file/URL xong rồi bị đổi).',
+      inProject: 'Mọi token, role name, mã SKU, query JPQL đều dựa vào tính bất biến của String.',
+      interviewTip: 'Lưu ý: mật khẩu dạng char[] trong một số hệ thống bảo mật cao được ưu tiên hơn String vì có thể xóa trắng mảng sau khi dùng, không nằm chờ GC trong String Pool.',
+    },
+    'java-4': {
+      mechanism: 'Nối chuỗi bằng toán tử + trong vòng lặp for tạo ra hàng loạt object StringBuilder/String trung gian gây áp lực cho Garbage Collector. StringBuilder dùng mảng byte nội bộ có thể mở rộng (mutable) trên 1 thread.',
+      inProject: 'Dùng StringBuilder (hoặc String.format) khi xây dựng chuỗi log/thông báo động.',
+      interviewTip: 'Từ Java 9+, Compact Strings lưu String bằng byte[] + coder (LATIN1 hoặc UTF16) thay vì char[], giảm gần một nửa RAM cho chuỗi ASCII.',
+    },
+    'java-5': {
+      mechanism: 'Collections.synchronizedMap khóa toàn bộ Map trên mọi thao tác get/put (kể cả đọc). ConcurrentHashMap cho phép đọc đồng thời không cần khóa và chỉ synchronized trên đúng node đầu của bucket bị ghi.',
+      inProject: 'RateLimitFilter.java dùng ConcurrentHashMap<String, Bucket> để lưu bucket theo từng IP khi nhiều request HTTP xử lý song song.',
+      interviewTip: 'Bẫy hay hỏi: "ConcurrentHashMap có hoàn toàn atomic cho logic check-then-act như if(!map.containsKey(k)) map.put(k, v) không?" -> KHÔNG! Phải dùng map.computeIfAbsent(k, ...) để đảm bảo atomic.',
+    },
+    'java-6': {
+      mechanism: 'Java đánh giá tham số trước khi gọi hàm. Do đó optional.orElse(heavyCall()) luôn chạy heavyCall() trước rồi mới truyền kết quả vào orElse(), dù có thể không dùng đến.',
+      inProject: 'Các Repository trả về Optional<User>, Optional<Role>, Optional<ProductStock>; các Service dùng .orElseThrow(() -> ...) hoặc .orElseGet(() -> ...).',
+      interviewTip: 'Ngoài ra không bao giờ dùng Optional làm field của Entity/DTO hay tham số đầu vào của method; chỉ dùng làm kiểu trả về (return type).',
+    },
+    'java-7': {
+      mechanism: 'Stream có tính chất Lazy: các intermediate operation (filter, map, flatMap) chỉ thực sự chạy khi gặp terminal operation (collect, toList, reduce, count).',
+      inProject: 'SalesOrderServiceImpl.recalculateTotals() dùng .stream().map(SalesOrderItem::getLineTotal).reduce(BigDecimal.ZERO, BigDecimal::add).',
+      interviewTip: 'Cẩn thận khi dùng parallelStream() bên trong web server/JPA: nó dùng chung ForkJoinPool.commonPool() toàn JVM và không mang theo SecurityContext hay Hibernate Session!',
+    },
+    'java-8': {
+      mechanism: 'Record loại bỏ hoàn toàn boilerplate code cho lớp dữ liệu bất biến, đồng thời ngăn kế thừa (record mặc định là final, chỉ có thể implement interface).',
+      inProject: 'Các DTO như CreateSupplierRequest, CreateCustomerRequest, StockTransactionRequest, AuditLogResponse đều có thể/đang dùng record.',
+      interviewTip: 'Khi kết hợp Jackson với Record trong Spring Boot 3+, Jackson tự động serialize/deserialize qua canonical constructor rất gọn nhẹ.',
+    },
+    'java-9': {
+      mechanism: 'Platform Thread ánh xạ 1:1 với OS Thread (tốn ~1MB stack + chi phí context switch của OS). Virtual Thread là M:N scheduling do JVM quản lý (chỉ vài KB), rất hợp cho mô hình thread-per-request khi gọi DB/API chờ I/O.',
+      inProject: 'Dự án chạy Java 21 + Spring Boot 3.5.14 nên sẵn sàng bật spring.threads.virtual.enabled: true.',
+      interviewTip: 'Cảnh báo quan trọng khi dùng Virtual Threads trên Java 21: tránh khối lệnh `synchronized` bao quanh tác vụ I/O blocking (gây hiện tượng Thread Pinning vào carrier OS thread) — hãy dùng ReentrantLock hoặc nâng cấp lên Java 24.',
+    },
+    'java-10': {
+      mechanism: 'CPU có các lớp cache L1/L2/L3 riêng cho từng core. Không có volatile, Thread B có thể đọc giá trị cũ trong CPU cache của nó dù Thread A đã ghi giá trị mới. Volatile ép đọc/ghi trực tiếp với Main Memory (happens-before).',
+      inProject: 'Hiểu đúng volatile giúp tránh lỗi race condition khi viết cờ dừng thread hoặc singleton double-checked locking.',
+      interviewTip: 'Nhớ 3 tính chất của concurrency: Atomicity (tính nguyên tử), Visibility (tính khả kiến), Ordering (thứ tự thực thi). Volatile chỉ lo 2 cái sau, không lo Atomicity cho phép toán phức hợp.',
+    },
+    'java-11': {
+      mechanism: 'Heap được chia thành Young Generation (Eden, Survivor S0/S1 — nơi Minor GC dọn nhanh các object sống ngắn) và Old Generation (Major/Full GC). Metadata của class nằm ở Metaspace (Native memory, không nằm trong Heap từ Java 8).',
+      inProject: 'Các cấu hình JVM container (-Xmx, -Xms) trong Docker quyết định giới hạn Heap để không bị OS OOM-killer giết container.',
+      interviewTip: 'Trên Docker/Kubernetes nên dùng -XX:MaxRAMPercentage=75.0 thay vì gán cứng -Xmx để JVM tự co giãn theo RAM cấp cho container.',
+    },
+    'java-12': {
+      mechanism: 'Một object chỉ được GC thu hồi khi không còn đường đi nào từ GC Roots (biến static, local variable trên stack của thread đang chạy, JNI references).',
+      inProject: 'Trong RateLimitFilter dùng ConcurrentHashMap in-memory lưu IP -> Bucket: nếu chạy lâu dài hàng triệu IP khác nhau mà không có cơ chế eviction (như Caffeine cache TTL), Map sẽ phình to mãi dẫn tới Memory Leak!',
+      interviewTip: 'Khi được hỏi về RateLimitFilter trong dự án, chủ động nhắc thêm điểm này ("hiện dùng ConcurrentHashMap đơn giản, production lâu dài nên thay bằng Caffeine có expireAfterAccess hoặc Redis để tránh leak bộ nhớ theo IP") sẽ cực kỳ ghi điểm!',
+    },
+    'java-13': {
+      mechanism: 'Trình biên dịch tự động chuyển try-with-resources thành khối try-finally gọi resource.close() và xử lý luôn Suppressed Exceptions (nếu cả try và close() cùng ném lỗi, lỗi chính ở try không bị che mất).',
+      inProject: 'Áp dụng khi làm việc với InputStream, OutputStream, Connection, BufferedReader trong Java.',
+      interviewTip: 'Nếu mở nhiều resource trong cùng một try(...; ...), chúng sẽ được close() theo thứ tự NGƯỢC LẠI với thứ tự khai báo.',
+    },
+    'java-14': {
+      mechanism: 'Java hỗ trợ đa kế thừa hành vi qua Interface nhưng đơn kế thừa trạng thái (state) qua Class để tránh bài toán Diamond Problem về dữ liệu.',
+      inProject: 'BaseEntity là abstract class (@MappedSuperclass) giữ state chung (id, createdAt, updatedAt); còn Service/Repository là các interface định nghĩa hợp đồng hành vi.',
+      interviewTip: 'Đây là ví dụ thực tế ngay trong dự án: BaseEntity.java không thể là Interface vì nó chứa các @Column field (id, createdAt, updatedAt).',
+    },
+    'java-15': {
+      mechanism: 'Trong Java, mọi tham số truyền vào hàm đều là bản sao giá trị trên Stack. Với Object, giá trị trên Stack là địa chỉ trỏ tới Heap. Vì vậy đổi field qua địa chỉ đó thì thấy thay đổi trên Heap, nhưng gán tham số sang object mới chỉ đổi bản sao trên Stack.',
+      inProject: 'Ví dụ khi truyền SalesOrder vào recalculateTotals(salesOrder), hàm gọi salesOrder.setGrandTotal(...) làm thay đổi chính object SalesOrder trên Heap.',
+      interviewTip: 'Nếu interviewer đưa đoạn code hoán đổi 2 biến swap(User a, User b) bằng cách gán temp = a; a = b; b = temp; -> trả lời ngay là KHÔNG hoán đổi được biến gốc ở ngoài hàm vì Pass-by-value!',
+    },
+  };
+
+  window.ERP_QUESTIONS.forEach((q) => {
+    if (DEEP_DIVES[q.id]) {
+      q.deepDive = DEEP_DIVES[q.id];
+    }
+  });
+})();

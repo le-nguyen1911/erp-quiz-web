@@ -561,6 +561,41 @@ code {
   color: var(--text-muted);
 }
 
+.deep-dive-list {
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px dashed var(--border);
+  display: grid;
+  gap: 8px;
+}
+
+.deep-dive-item {
+  font-size: 13.5px;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.deep-dive-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 6px;
+  margin-right: 6px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.deep-dive-badge.warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.deep-dive-badge.ok {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
 .question-footer {
   margin-top: 22px;
   padding-top: 16px;

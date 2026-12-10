@@ -223,6 +223,28 @@
     return TOPICS.find((t) => t.id === topicId)?.name || topicId;
   }
 
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function buildDeepDiveHtml(q) {
+    if (!q.deepDive) return '';
+    const rows = [];
+    if (q.deepDive.mechanism) {
+      rows.push(`<div class="deep-dive-item"><span class="deep-dive-badge">Cơ chế sâu</span>${escapeHtml(q.deepDive.mechanism)}</div>`);
+    }
+    if (q.deepDive.inProject) {
+      rows.push(`<div class="deep-dive-item"><span class="deep-dive-badge ok">Trong ERP_SYSTEM</span>${escapeHtml(q.deepDive.inProject)}</div>`);
+    }
+    if (q.deepDive.interviewTip) {
+      rows.push(`<div class="deep-dive-item"><span class="deep-dive-badge warn">Hỏi xoáy / Lưu ý</span>${escapeHtml(q.deepDive.interviewTip)}</div>`);
+    }
+    return rows.length ? `<div class="deep-dive-list">${rows.join('')}</div>` : '';
+  }
+
   function renderQuestion() {
     const q = quizQuestions[currentIndex];
     if (!q) return;
@@ -275,7 +297,7 @@
       explanationTitle.textContent = isCorrect
         ? '✓ Chính xác!'
         : `✗ Chưa đúng — Đáp án đúng là ${letters[q.answer]}`;
-      explanationText.textContent = q.explanation;
+      explanationText.innerHTML = `${escapeHtml(q.explanation)}${buildDeepDiveHtml(q)}`;
     } else {
       explanationBox.classList.add('hidden');
     }
@@ -430,7 +452,7 @@
           <div><strong>Bạn chọn:</strong> <span class="${isCorrect ? 'text-success' : 'text-danger'}">${chosenText}</span></div>
           ${!isCorrect ? `<div><strong>Đáp án đúng:</strong> <span class="text-success">${correctText}</span></div>` : ''}
         </div>
-        <div class="review-exp"><strong>Giải thích:</strong> ${q.explanation}</div>
+        <div class="review-exp"><strong>Giải thích:</strong> ${escapeHtml(q.explanation)}${buildDeepDiveHtml(q)}</div>
       `;
       reviewList.appendChild(div);
     });
