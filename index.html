@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ERP_SYSTEM Quiz — Ôn tập Kiến trúc & Nghiệp vụ Dự án</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand" id="brandHome" role="button" tabindex="0" title="Về trang chủ">
+        <div class="brand-badge">ERP</div>
+        <div>
+          <div class="brand-title">ERP_SYSTEM Quiz</div>
+          <div class="brand-sub">Java 21 · Spring Boot 3.5 · PostgreSQL · Redis · React</div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="themeToggle" class="btn btn-ghost" type="button" title="Đổi giao diện Sáng / Tối">
+          <span id="themeIcon">🌙</span>
+          <span class="hide-sm">Giao diện</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- SCREEN 1: HOME / CONFIGURATION -->
+    <main id="homeScreen" class="container">
+      <section class="hero card">
+        <div class="hero-content">
+          <span class="pill">Dựa trên mã nguồn ERP_SYSTEM_FINAL</span>
+          <h1>Trắc nghiệm Kiến trúc, Bảo mật &amp; Nghiệp vụ ERP</h1>
+          <p>
+            Hệ thống câu hỏi bám sát thực tế triển khai trong dự án: từ Stateful JWT, RBAC <code>SUPER_ADMIN</code>,
+            Rate Limiting Bucket4j, Optimistic Locking + <code>@Retryable</code>, Redis Cache-Aside đến xử lý tình huống vận hành 100 cửa hàng.
+          </p>
+        </div>
+        <div class="hero-stats" id="historySummary">
+          <div class="stat-box">
+            <div class="stat-num" id="totalQuestionsCount">0</div>
+            <div class="stat-label">Tổng câu hỏi</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="bestScoreStat">—</div>
+            <div class="stat-label">Điểm cao nhất</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-num" id="attemptsStat">0</div>
+            <div class="stat-label">Lượt đã làm</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="config-grid">
+        <div class="card config-card">
+          <h2>1. Chọn chủ đề ôn tập</h2>
+          <div id="topicList" class="topic-list"></div>
+        </div>
+
+        <div class="card config-card">
+          <h2>2. Thiết lập bài làm</h2>
+
+          <div class="field-group">
+            <label class="field-label">Chế độ làm bài</label>
+            <div class="segmented" id="modeSelector">
+              <button type="button" class="seg-btn active" data-mode="practice">
+                <strong>Luyện tập</strong>
+                <span>Xem đáp án &amp; giải thích ngay</span>
+              </button>
+              <button type="button" class="seg-btn" data-mode="exam">
+                <strong>Thi thử</strong>
+                <span>Tính giờ &amp; chấm điểm cuối bài</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="questionCountSelect">Số lượng câu hỏi</label>
+            <select id="questionCountSelect" class="select-input">
+              <option value="10">10 câu (Nhanh)</option>
+              <option value="20" selected>20 câu (Tiêu chuẩn)</option>
+              <option value="30">30 câu (Phỏng vấn)</option>
+              <option value="all">Tất cả câu hỏi thuộc chủ đề</option>
+            </select>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="shuffleToggle" checked />
+            <span>Trộn ngẫu nhiên thứ tự câu hỏi và đáp án</span>
+          </label>
+
+          <button id="startQuizBtn" type="button" class="btn btn-primary btn-lg full-width">
+            Bắt đầu làm bài →
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- SCREEN 2: ACTIVE QUIZ -->
+    <main id="quizScreen" class="container hidden">
+      <div class="quiz-layout">
+        <div class="quiz-main">
+          <!-- Progress & Timer Bar -->
+          <div class="card quiz-status-bar">
+            <div class="status-left">
+              <span class="pill" id="quizTopicBadge">Chủ đề</span>
+              <span class="question-counter" id="questionCounter">Câu 1 / 20</span>
+            </div>
+            <div class="status-right">
+              <div class="timer-pill" id="timerDisplay">⏱ 00:00</div>
+              <button id="flagBtn" type="button" class="btn btn-ghost btn-sm" title="Đánh dấu xem lại">
+                🚩 Đánh dấu
+              </button>
+              <button id="quitBtn" type="button" class="btn btn-ghost btn-sm danger-text">
+                Thoát
+              </button>
+            </div>
+          </div>
+
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill" style="width: 0%"></div>
+          </div>
+
+          <!-- Question Card -->
+          <article class="card question-card">
+            <div class="question-meta">
+              <span class="difficulty-tag" id="questionDifficulty">Medium</span>
+              <span class="file-ref" id="questionRef"></span>
+            </div>
+
+            <h2 class="question-text" id="questionText"></h2>
+
+            <div class="options-list" id="optionsList"></div>
+
+            <!-- Explanation (shown in practice mode after answering) -->
+            <div id="explanationBox" class="explanation-box hidden">
+              <div class="explanation-title" id="explanationTitle">Giải thích</div>
+              <p id="explanationText"></p>
+            </div>
+
+            <div class="question-footer">
+              <button id="prevBtn" type="button" class="btn btn-outline">← Câu trước</button>
+              <div class="footer-right">
+                <span class="shortcut-hint hide-sm">Phím tắt: A/B/C/D hoặc 1-4 · ← / →</span>
+                <button id="nextBtn" type="button" class="btn btn-primary">Câu tiếp →</button>
+                <button id="submitQuizBtn" type="button" class="btn btn-success hidden">Nộp bài ✓</button>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <!-- Question Navigator Sidebar -->
+        <aside class="card quiz-sidebar">
+          <div class="sidebar-header">
+            <h3>Danh sách câu hỏi</h3>
+            <span id="answeredCountText">0/20 đã chọn</span>
+          </div>
+          <div id="navigatorGrid" class="navigator-grid"></div>
+          <div class="legend">
+            <span><i class="dot dot-current"></i> Đang xem</span>
+            <span><i class="dot dot-answered"></i> Đã chọn</span>
+            <span><i class="dot dot-flagged"></i> Đánh dấu</span>
+          </div>
+          <button id="sidebarSubmitBtn" type="button" class="btn btn-success full-width">
+            Nộp bài &amp; Xem điểm
+          </button>
+        </aside>
+      </div>
+    </main>
+
+    <!-- SCREEN 3: RESULTS -->
+    <main id="resultScreen" class="container hidden">
+      <section class="card result-hero">
+        <div class="score-ring-wrap">
+          <div class="score-ring" id="scoreRing">
+            <div class="score-ring-inner">
+              <div class="score-percent" id="resultPercent">0%</div>
+              <div class="score-fraction" id="resultFraction">0/0</div>
+            </div>
+          </div>
+        </div>
+        <div class="result-summary">
+          <span class="pill" id="resultGradeBadge">Hoàn thành</span>
+          <h2 id="resultHeadline">Kết quả bài kiểm tra</h2>
+          <p id="resultSubtext"></p>
+          <div class="result-metrics">
+            <div class="metric">
+              <span class="metric-label">Số câu đúng</span>
+              <strong id="metricCorrect" class="text-success">0</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Số câu sai</span>
+              <strong id="metricWrong" class="text-danger">0</strong>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Thời gian</span>
+              <strong id="metricTime">00:00</strong>
+            </div>
+          </div>
+          <div class="result-actions">
+            <button id="retryWrongBtn" type="button" class="btn btn-outline hidden">
+              Làm lại các câu sai
+            </button>
+            <button id="retryAllBtn" type="button" class="btn btn-primary">
+              Làm bài mới
+            </button>
+            <button id="backHomeBtn" type="button" class="btn btn-ghost">
+              Về trang chủ
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Topic Breakdown -->
+      <section class="card breakdown-card">
+        <h3>Phân tích theo chủ đề</h3>
+        <div id="topicBreakdown" class="breakdown-list"></div>
+      </section>
+
+      <!-- Detailed Review -->
+      <section class="card review-card">
+        <div class="review-header">
+          <h3>Chi tiết từng câu hỏi</h3>
+          <div class="review-filters">
+            <button type="button" class="btn btn-sm btn-primary" data-review-filter="all">Tất cả</button>
+            <button type="button" class="btn btn-sm btn-outline" data-review-filter="wrong">Chỉ câu sai</button>
+          </div>
+        </div>
+        <div id="reviewList" class="review-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="questions.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
